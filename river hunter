@@ -1,0 +1,2141 @@
+--[[
+    TZX HUB | river hunter
+    Fixed Combat & Fast-Switching Logic by AI | TANG ZX
+]]--
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local VirtualUser = game:GetService("VirtualUser")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GuiService = game:GetService("GuiService")
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = Workspace.CurrentCamera
+
+-- Executor Utilities
+local GetHui = (type(gethui) == "function" and gethui) or nil
+local SetClipboard = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard) or nil
+local FireSignal = (type(firesignal) == "function" and firesignal) or nil
+local HookMetamethod = (type(hookmetamethod) == "function" and hookmetamethod) or nil
+local GetNamecallMethod = (type(getnamecallmethod) == "function" and getnamecallmethod) or nil
+local CheckCaller = (type(checkcaller) == "function" and checkcaller) or function() return false end
+local NewCClosure = (type(newcclosure) == "function" and newcclosure) or function(f) return f end
+local GetCustomAsset = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset) or nil
+
+local VirtualInputManager = nil
+pcall(function()
+    VirtualInputManager = game:GetService("VirtualInputManager")
+end)
+
+-- Remotes
+local FishingRemotes = ReplicatedStorage:WaitForChild("FishingRemotes", 10)
+local RemoteCast = FishingRemotes and FishingRemotes:FindFirstChild("Cast")
+local RemoteInput = FishingRemotes and FishingRemotes:FindFirstChild("Input")
+local RemoteState = FishingRemotes and FishingRemotes:FindFirstChild("State")
+local RemoteTick = FishingRemotes and FishingRemotes:FindFirstChild("Tick")
+local RemoteGarage = FishingRemotes and FishingRemotes:FindFirstChild("Garage")
+
+-- GUI Parent Finder
+local function GetGuiParent()
+    if GetHui then
+        local success, res = pcall(GetHui)
+        if success and res then return res end
+    end
+    local success, res = pcall(function()
+        local folder = Instance.new("Folder")
+        folder.Parent = CoreGui
+        folder:Destroy()
+        return CoreGui
+    end)
+    if success and res then return res end
+    return PlayerGui
+end
+
+-- Cleanup Function
+local Connections = {}
+local function CleanupHub()
+    if _G.ProScriptRHConnections then
+        for _, conn in ipairs(_G.ProScriptRHConnections) do
+            pcall(function() conn:Disconnect() end)
+        end
+    end
+    _G.ProScriptRHConnections = {}
+    
+    local containers = {PlayerGui}
+    if GetHui then pcall(function() table.insert(containers, GetHui()) end) end
+    pcall(function() table.insert(containers, CoreGui) end)
+    
+    for _, container in ipairs(containers) do
+        pcall(function()
+            if container and container:FindFirstChild("ProScriptHub") then
+                container.ProScriptHub:Destroy()
+            end
+        end)
+    end
+    if Lighting:FindFirstChild("ProScriptBlur") then
+        Lighting.ProScriptBlur:Destroy()
+    end
+end
+CleanupHub()
+
+Connections = _G.ProScriptRHConnections
+local function AddConnection(conn)
+    table.insert(Connections, conn)
+    return conn
+end
+
+local GuiParent = GetGuiParent()
+
+-- Configuration Table
+local Config = {
+    AutoFish = false,
+    AutoHookTap = true,
+    HooksetDelay = 0.03,
+    CastDistance = "ไกล (Far)",
+    CastHold = 0.55,
+    AutoReelLure = true,
+    ReelSpeed = 25,
+    AutoJerk = true,
+    JerkDelay = 1.2,
+    SmartFight = true,
+    MaxTension = 0.82,
+    AutoSteer = true,
+    FastTug = true,
+    NoReelTug = true,
+    ReelBelowTension = 0.6,
+    AutoSell = false,
+    SellThreshold = 15,
+    TweenSpeed = 65,
+    BossAlert = true,
+    RadarMode = false,
+    ESPMaster = false,
+    FishSchoolESP = false,
+    ESPNameDist = true,
+    ESPColor = Color3.fromRGB(62, 144, 131),
+    ESPRainbow = false,
+    ESPMaxDist = 2000,
+    SpeedBoost = false,
+    WalkSpeed = 36,
+    HighJump = false,
+    JumpPower = 80,
+    InfiniteJump = false,
+    Noclip = false,
+    FlyMode = false,
+    FlySpeed = 50,
+    ReduceEffects = false,
+    LowGraphics = false,
+    FPSBoost = false,
+    AntiBan = true,
+    AntiAFK = true,
+    UIBlur = false,
+    UITransparency = 0.15,
+    LightSoftTheme = false,
+    UIFontScale = 100
+}
+
+-- UI Themes & Assets
+local Colors = {
+    Background = Color3.fromRGB(13, 18, 15),
+    Sidebar = Color3.fromRGB(17, 24, 43),
+    ColumnBg = Color3.fromRGB(20, 29, 24),
+    CardBg = Color3.fromRGB(26, 37, 31),
+    CardHover = Color3.fromRGB(32, 46, 38),
+    CardStroke = Color3.fromRGB(40, 64, 53),
+    AccentLight = Color3.fromRGB(72, 232, 134),
+    AccentDark = Color3.fromRGB(38, 194, 121),
+    Stroke = Color3.fromRGB(48, 86, 62),
+    TextPrimary = Color3.fromRGB(240, 255, 245),
+    TextSecondary = Color3.fromRGB(168, 182, 178),
+    DangerBg = Color3.fromRGB(64, 21, 28),
+    DangerHover = Color3.fromRGB(220, 48, 70),
+    DangerStroke = Color3.fromRGB(120, 35, 45),
+    DangerIcon = Color3.fromRGB(255, 103, 114)
+}
+
+local CustomLogoUrl = "https://raw.githubusercontent.com/regfhe/-/refs/heads/main/Messenger_creation_2833386430374303.png"
+
+local ESPColors = {
+    {Name = "เขียว", Color = Color3.fromRGB(62, 216, 114)},
+    {Name = "เหลือง", Color = Color3.fromRGB(254, 215, 65)},
+    {Name = "แดง", Color = Color3.fromRGB(255, 70, 76)},
+    {Name = "ฟ้า", Color = Color3.fromRGB(55, 195, 255)},
+    {Name = "ม่วง", Color = Color3.fromRGB(185, 108, 255)},
+    {Name = "ชมพู", Color = Color3.fromRGB(255, 105, 195)},
+    {Name = "ส้ม", Color = Color3.fromRGB(255, 145, 50)},
+    {Name = "ขาว", Color = Color3.fromRGB(255, 255, 255)}
+}
+
+local Fonts = {
+    FontHeading = Enum.Font.GothamBlack,
+    FontBold = Enum.Font.GothamBold,
+    FontMedium = Enum.Font.GothamMedium,
+    TitleSize = 18,
+    SubTitleSize = 12,
+    SectionHeader = 15,
+    TabText = 14,
+    ItemTitle = 14,
+    ItemDesc = 12,
+    ControlText = 12,
+    ProfileTitle = 13,
+    ProfileSub = 11
+}
+
+local TweenInfoFast = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+local TweenInfoSlow = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function PlayTween(obj, info, goals)
+    if not obj or not obj.Parent then return nil end
+    local tween = TweenService:Create(obj, info, goals)
+    tween:Play()
+    return tween
+end
+
+local Blur = Instance.new("BlurEffect")
+Blur.Name = "ProScriptBlur"
+Blur.Size = 12
+Blur.Enabled = Config.UIBlur
+Blur.Parent = Lighting
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ProScriptHub"
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.DisplayOrder = 999999
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+pcall(function()
+    if syn and syn.protect_gui then syn.protect_gui(ScreenGui) end
+end)
+ScreenGui.Parent = GuiParent
+
+local function MakeDraggable(dragBar, window)
+    local dragging, dragInput, dragStart, startPos
+    AddConnection(dragBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = window.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end))
+    AddConnection(dragBar.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end))
+    AddConnection(UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            PlayTween(window, TweenInfo.new(0.06, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+                Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            })
+        end
+    end))
+end
+
+local TrackedTexts = {}
+local UIReferences = {Main = {}, Sub = {}, Cards = {}, Strokes = {}}
+
+local function TrackText(textLabel, baseSize)
+    textLabel.TextSize = baseSize
+    table.insert(TrackedTexts, {Instance = textLabel, BaseSize = baseSize})
+end
+
+local function UpdateFontScale(scale)
+    Config.UIFontScale = scale
+    local multiplier = scale / 100
+    for _, item in ipairs(TrackedTexts) do
+        if item.Instance and item.Instance.Parent then
+            item.Instance.TextSize = math.clamp(math.floor((item.BaseSize * multiplier) + 0.5), 10, 32)
+        end
+    end
+end
+
+local function UpdateTransparency(trans)
+    Config.UITransparency = trans
+    local subTrans = math.clamp(trans * 0.85, 0, 0.88)
+    local cardTrans = math.clamp(trans * 0.65, 0, 0.82)
+    for _, obj in ipairs(UIReferences.Main) do PlayTween(obj, TweenInfoSlow, {BackgroundTransparency = trans}) end
+    for _, obj in ipairs(UIReferences.Sub) do PlayTween(obj, TweenInfoSlow, {BackgroundTransparency = subTrans}) end
+    for _, obj in ipairs(UIReferences.Cards) do PlayTween(obj, TweenInfoSlow, {BackgroundTransparency = cardTrans}) end
+end
+
+local OpenButton = Instance.new("TextButton")
+OpenButton.Name = "OpenButton"
+OpenButton.Parent = ScreenGui
+OpenButton.AnchorPoint = Vector2.new(0, 0.5)
+OpenButton.BackgroundColor3 = Colors.Background
+OpenButton.BackgroundTransparency = 0.04
+OpenButton.Position = UDim2.new(0, 15, 0.5, 0)
+OpenButton.Size = UDim2.new(0, 56, 0, 56)
+OpenButton.AutoButtonColor = false
+OpenButton.Text = ""
+OpenButton.ZIndex = 200
+
+local OpenCorner = Instance.new("UICorner")
+OpenCorner.CornerRadius = UDim.new(1, 0)
+OpenCorner.Parent = OpenButton
+
+local OpenStroke = Instance.new("UIStroke")
+OpenStroke.Color = Colors.AccentLight
+OpenStroke.Thickness = 2.2
+OpenStroke.Transparency = 0.08
+OpenStroke.Parent = OpenButton
+table.insert(UIReferences.Strokes, OpenStroke)
+
+local OpenImage = Instance.new("ImageLabel")
+OpenImage.Parent = OpenButton
+OpenImage.BackgroundTransparency = 1
+OpenImage.Position = UDim2.new(0, 3, 0, 3)
+OpenImage.Size = UDim2.new(1, -6, 1, -6)
+OpenImage.ScaleType = Enum.ScaleType.Fit
+OpenImage.ZIndex = 201
+
+local OpenImgCorner = Instance.new("UICorner")
+OpenImgCorner.CornerRadius = UDim.new(1, 0)
+OpenImgCorner.Parent = OpenImage
+
+local OpenIndicator = Instance.new("Frame")
+OpenIndicator.Parent = OpenButton
+OpenIndicator.BackgroundColor3 = Colors.AccentLight
+OpenIndicator.Position = UDim2.new(1, -14, 1, -14)
+OpenIndicator.Size = UDim2.new(0, 14, 0, 14)
+OpenIndicator.ZIndex = 202
+
+local OpenIndCorner = Instance.new("UICorner")
+OpenIndCorner.CornerRadius = UDim.new(1, 0)
+OpenIndCorner.Parent = OpenIndicator
+
+local OpenIndStroke = Instance.new("UIStroke")
+OpenIndStroke.Color = Colors.Background
+OpenIndStroke.Thickness = 2
+OpenIndStroke.Parent = OpenIndicator
+
+local WindowWidth, WindowHeight = 730, 450
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Colors.Background
+MainFrame.BackgroundTransparency = Config.UITransparency
+MainFrame.BorderSizePixel = 0
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+MainFrame.Size = UDim2.new(0, WindowWidth, 0, WindowHeight)
+MainFrame.ClipsDescendants = true
+MainFrame.Visible = true
+MainFrame.Active = true
+MainFrame.ZIndex = 100
+table.insert(UIReferences.Main, MainFrame)
+
+local WindowScale = Instance.new("UIScale")
+WindowScale.Parent = MainFrame
+
+local function CalculateScale()
+    local vp = (Camera and Camera.ViewportSize) or Vector2.new(1280, 800)
+    local sx = (vp.X - 24) / WindowWidth
+    local sy = (vp.Y - 24) / WindowHeight
+    local min = math.min(sx, sy)
+    if min < 1 then return math.clamp(min, 0.48, 1) end
+    return 1
+end
+
+WindowScale.Scale = CalculateScale()
+AddConnection(Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+    WindowScale.Scale = CalculateScale()
+end))
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 14)
+MainCorner.Parent = MainFrame
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Colors.Stroke
+MainStroke.Thickness = 1.8
+MainStroke.Transparency = 0.15
+MainStroke.Parent = MainFrame
+table.insert(UIReferences.Strokes, MainStroke)
+
+local IsWindowVisible = true
+local IsMinimized = false
+
+local function SetWindowVisible(state)
+    IsWindowVisible = state
+    if state then
+        MainFrame.Visible = true
+        WindowScale.Scale = CalculateScale() * 0.92
+        PlayTween(WindowScale, TweenInfoFast, {Scale = CalculateScale()})
+        PlayTween(OpenButton, TweenInfoSlow, {Size = UDim2.new(0, 56, 0, 56)})
+        PlayTween(OpenIndicator, TweenInfoSlow, {BackgroundColor3 = Colors.AccentLight})
+        if Config.UIBlur then
+            Blur.Enabled = true
+            PlayTween(Blur, TweenInfoFast, {Size = 12})
+        end
+    else
+        PlayTween(WindowScale, TweenInfoSlow, {Scale = CalculateScale() * 0.92})
+        PlayTween(OpenButton, TweenInfoSlow, {Size = UDim2.new(0, 48, 0, 48)})
+        PlayTween(OpenIndicator, TweenInfoSlow, {BackgroundColor3 = Colors.DangerHover})
+        if Config.UIBlur then
+            PlayTween(Blur, TweenInfoSlow, {Size = 0})
+            task.delay(0.3, function() if not IsWindowVisible then Blur.Enabled = false end end)
+        end
+        task.delay(0.15, function() if not IsWindowVisible then MainFrame.Visible = false end end)
+    end
+end
+
+MakeDraggable(OpenButton, OpenButton)
+
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Parent = MainFrame
+TopBar.BackgroundColor3 = Colors.Sidebar
+TopBar.BackgroundTransparency = Config.UITransparency * 0.85
+TopBar.BorderSizePixel = 0
+TopBar.Size = UDim2.new(1, 0, 0, 56)
+TopBar.Active = true
+table.insert(UIReferences.Sub, TopBar)
+
+local TopCorner = Instance.new("UICorner")
+TopCorner.CornerRadius = UDim.new(0, 14)
+TopCorner.Parent = TopBar
+
+local TopCover = Instance.new("Frame")
+TopCover.Parent = TopBar
+TopCover.BackgroundColor3 = Colors.Sidebar
+TopCover.BackgroundTransparency = Config.UITransparency * 0.85
+TopCover.BorderSizePixel = 0
+TopCover.Position = UDim2.new(0, 0, 1, -14)
+TopCover.Size = UDim2.new(1, 0, 0, 14)
+table.insert(UIReferences.Sub, TopCover)
+
+local TopLine = Instance.new("Frame")
+TopLine.Parent = TopBar
+TopLine.BackgroundColor3 = Colors.Stroke
+TopLine.BackgroundTransparency = 0.55
+TopLine.BorderSizePixel = 0
+TopLine.Position = UDim2.new(0, 0, 1, -1)
+TopLine.Size = UDim2.new(1, 0, 0, 1)
+
+MakeDraggable(TopBar, MainFrame)
+
+local LogoLabel = Instance.new("ImageLabel")
+LogoLabel.Parent = TopBar
+LogoLabel.BackgroundColor3 = Colors.CardBg
+LogoLabel.Position = UDim2.new(0, 14, 0.5, -19)
+LogoLabel.Size = UDim2.new(0, 38, 0, 38)
+
+local LogoCorner = Instance.new("UICorner")
+LogoCorner.CornerRadius = UDim.new(1, 0)
+LogoCorner.Parent = LogoLabel
+
+local LogoStroke = Instance.new("UIStroke")
+LogoStroke.Color = Colors.AccentLight
+LogoStroke.Thickness = 1.5
+LogoStroke.Parent = LogoLabel
+table.insert(UIReferences.Strokes, LogoStroke)
+
+task.spawn(function()
+    pcall(function()
+        if GetCustomAsset and writefile and isfile then
+            local fileName = "TZX_Custom_Logo.png"
+            if not isfile(fileName) then writefile(fileName, game:HttpGet(CustomLogoUrl)) end
+            local asset = GetCustomAsset(fileName)
+            if asset then
+                OpenImage.Image = asset
+                LogoLabel.Image = asset
+            end
+        else
+            OpenImage.Image = CustomLogoUrl
+            LogoLabel.Image = CustomLogoUrl
+        end
+    end)
+end)
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Parent = TopBar
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Position = UDim2.new(0, 62, 0, 10)
+TitleLabel.Size = UDim2.new(0, 260, 0, 22)
+TitleLabel.Font = Fonts.FontHeading
+TitleLabel.Text = "TZX HUB | river hunter"
+TitleLabel.TextColor3 = Colors.TextPrimary
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TrackText(TitleLabel, Fonts.TitleSize)
+
+local SubTitleLbl = Instance.new("TextLabel")
+SubTitleLbl.Parent = TopBar
+SubTitleLbl.BackgroundTransparency = 1
+SubTitleLbl.Position = UDim2.new(0, 62, 0, 31)
+SubTitleLbl.Size = UDim2.new(0, 260, 0, 18)
+SubTitleLbl.Font = Fonts.FontMedium
+SubTitleLbl.Text = "BY TZX HUB"
+SubTitleLbl.TextColor3 = Colors.AccentLight
+SubTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+TrackText(SubTitleLbl, Fonts.SubTitleSize)
+
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Name = "MinimizeButton"
+MinimizeBtn.Parent = TopBar
+MinimizeBtn.BackgroundColor3 = Colors.CardBg
+MinimizeBtn.BackgroundTransparency = 0.1
+MinimizeBtn.Position = UDim2.new(1, -92, 0.5, -17)
+MinimizeBtn.Size = UDim2.new(0, 34, 0, 34)
+MinimizeBtn.AutoButtonColor = false
+MinimizeBtn.Text = ""
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 8)
+MinCorner.Parent = MinimizeBtn
+
+local MinStroke = Instance.new("UIStroke")
+MinStroke.Color = Colors.Stroke
+MinStroke.Thickness = 1.2
+MinStroke.Transparency = 0.25
+MinStroke.Parent = MinimizeBtn
+table.insert(UIReferences.Strokes, MinStroke)
+
+local MinBarH = Instance.new("Frame")
+MinBarH.Name = "MinBarH"
+MinBarH.Parent = MinimizeBtn
+MinBarH.AnchorPoint = Vector2.new(0.5, 0.5)
+MinBarH.BackgroundColor3 = Colors.TextPrimary
+MinBarH.BorderSizePixel = 0
+MinBarH.Position = UDim2.new(0.5, 0, 0.5, 0)
+MinBarH.Size = UDim2.new(0, 14, 0, 2)
+
+local MinBarHCorner = Instance.new("UICorner")
+MinBarHCorner.CornerRadius = UDim.new(1, 0)
+MinBarHCorner.Parent = MinBarH
+
+MinimizeBtn.MouseEnter:Connect(function()
+    PlayTween(MinimizeBtn, TweenInfoSlow, {BackgroundColor3 = Colors.AccentDark})
+    PlayTween(MinBarH, TweenInfoSlow, {BackgroundColor3 = Colors.Background})
+end)
+MinimizeBtn.MouseLeave:Connect(function()
+    PlayTween(MinimizeBtn, TweenInfoSlow, {BackgroundColor3 = Colors.CardBg})
+    PlayTween(MinBarH, TweenInfoSlow, {BackgroundColor3 = Colors.TextPrimary})
+end)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Name = "CloseButton"
+CloseBtn.Parent = TopBar
+CloseBtn.BackgroundColor3 = Colors.DangerBg
+CloseBtn.BackgroundTransparency = 0
+CloseBtn.Position = UDim2.new(1, -48, 0.5, -17)
+CloseBtn.Size = UDim2.new(0, 34, 0, 34)
+CloseBtn.AutoButtonColor = false
+CloseBtn.Text = ""
+
+local CloseCorner = Instance.new("UICorner")
+CloseCorner.CornerRadius = UDim.new(0, 8)
+CloseCorner.Parent = CloseBtn
+
+local CloseStroke = Instance.new("UIStroke")
+CloseStroke.Color = Colors.DangerStroke
+CloseStroke.Thickness = 1.3
+CloseStroke.Transparency = 0.15
+CloseStroke.Parent = CloseBtn
+
+local XLine1 = Instance.new("Frame")
+XLine1.Name = "XLine1"
+XLine1.Parent = CloseBtn
+XLine1.AnchorPoint = Vector2.new(0.5, 0.5)
+XLine1.BackgroundColor3 = Colors.DangerIcon
+XLine1.BorderSizePixel = 0
+XLine1.Position = UDim2.new(0.5, 0, 0.5, 0)
+XLine1.Size = UDim2.new(0, 16, 0, 2)
+XLine1.Rotation = 45
+
+local XLine1Corner = Instance.new("UICorner")
+XLine1Corner.CornerRadius = UDim.new(1, 0)
+XLine1Corner.Parent = XLine1
+
+local XLine2 = Instance.new("Frame")
+XLine2.Name = "XLine2"
+XLine2.Parent = CloseBtn
+XLine2.AnchorPoint = Vector2.new(0.5, 0.5)
+XLine2.BackgroundColor3 = Colors.DangerIcon
+XLine2.BorderSizePixel = 0
+XLine2.Position = UDim2.new(0.5, 0, 0.5, 0)
+XLine2.Size = UDim2.new(0, 16, 0, 2)
+XLine2.Rotation = -45
+
+local XLine2Corner = Instance.new("UICorner")
+XLine2Corner.CornerRadius = UDim.new(1, 0)
+XLine2Corner.Parent = XLine2
+
+CloseBtn.MouseEnter:Connect(function()
+    PlayTween(CloseBtn, TweenInfoSlow, {BackgroundColor3 = Colors.DangerHover})
+    PlayTween(XLine1, TweenInfoSlow, {BackgroundColor3 = Color3.fromRGB(255, 255, 255)})
+    PlayTween(XLine2, TweenInfoSlow, {BackgroundColor3 = Color3.fromRGB(255, 255, 255)})
+end)
+CloseBtn.MouseLeave:Connect(function()
+    PlayTween(CloseBtn, TweenInfoSlow, {BackgroundColor3 = Colors.DangerBg})
+    PlayTween(XLine1, TweenInfoSlow, {BackgroundColor3 = Colors.DangerIcon})
+    PlayTween(XLine2, TweenInfoSlow, {BackgroundColor3 = Colors.DangerIcon})
+end)
+
+local BodyFrame = Instance.new("Frame")
+BodyFrame.Name = "BodyFrame"
+BodyFrame.Parent = MainFrame
+BodyFrame.BackgroundTransparency = 1
+BodyFrame.Position = UDim2.new(0, 0, 0, 56)
+BodyFrame.Size = UDim2.new(1, 0, 1, -56)
+
+local ResizeHandle = Instance.new("TextButton")
+ResizeHandle.Name = "ResizeHandle"
+ResizeHandle.Parent = MainFrame
+ResizeHandle.BackgroundTransparency = 1
+ResizeHandle.Position = UDim2.new(1, -24, 1, -24)
+ResizeHandle.Size = UDim2.new(0, 24, 0, 24)
+ResizeHandle.AutoButtonColor = false
+ResizeHandle.Text = ""
+ResizeHandle.ZIndex = 200
+
+local ResizeLine1 = Instance.new("Frame")
+ResizeLine1.Parent = ResizeHandle
+ResizeLine1.AnchorPoint = Vector2.new(1, 0.5)
+ResizeLine1.BackgroundColor3 = Colors.AccentLight
+ResizeLine1.BorderSizePixel = 0
+ResizeLine1.Position = UDim2.new(1, -4, 1, -10)
+ResizeLine1.Rotation = -45
+ResizeLine1.Size = UDim2.new(0, 12, 0, 2)
+
+local ResizeLine2 = Instance.new("Frame")
+ResizeLine2.Parent = ResizeHandle
+ResizeLine2.AnchorPoint = Vector2.new(1, 0.5)
+ResizeLine2.BackgroundColor3 = Colors.AccentLight
+ResizeLine2.BorderSizePixel = 0
+ResizeLine2.Position = UDim2.new(1, -1, 1, -7)
+ResizeLine2.Rotation = -45
+ResizeLine2.Size = UDim2.new(0, 8, 0, 2)
+
+local SavedSize = UDim2.new(0, WindowWidth, 0, WindowHeight)
+MinimizeBtn.MouseButton1Click:Connect(function()
+    IsMinimized = not IsMinimized
+    if IsMinimized then
+        SavedSize = MainFrame.Size
+        BodyFrame.Visible = false
+        TopCover.Visible = false
+        ResizeHandle.Visible = false
+        PlayTween(MainFrame, TweenInfoFast, {Size = UDim2.new(0, WindowWidth, 0, 56)})
+    else
+        BodyFrame.Visible = true
+        TopCover.Visible = true
+        ResizeHandle.Visible = true
+        PlayTween(MainFrame, TweenInfoFast, {Size = SavedSize})
+    end
+end)
+
+CloseBtn.MouseButton1Click:Connect(function() SetWindowVisible(false) end)
+OpenButton.MouseButton1Click:Connect(function() SetWindowVisible(not IsWindowVisible) end)
+
+local Sidebar = Instance.new("Frame")
+Sidebar.Name = "Sidebar"
+Sidebar.Parent = BodyFrame
+Sidebar.BackgroundColor3 = Colors.Sidebar
+Sidebar.BackgroundTransparency = Config.UITransparency * 0.85
+Sidebar.BorderSizePixel = 0
+Sidebar.Position = UDim2.new(0, 10, 0, 10)
+Sidebar.Size = UDim2.new(0, 175, 1, -20)
+table.insert(UIReferences.Sub, Sidebar)
+
+local SidebarCorner = Instance.new("UICorner")
+SidebarCorner.CornerRadius = UDim.new(0, 11)
+SidebarCorner.Parent = Sidebar
+
+local SidebarStroke = Instance.new("UIStroke")
+SidebarStroke.Color = Colors.Stroke
+SidebarStroke.Thickness = 1.1
+SidebarStroke.Transparency = 0.3
+SidebarStroke.Parent = Sidebar
+table.insert(UIReferences.Strokes, SidebarStroke)
+
+local TabListFrame = Instance.new("ScrollingFrame")
+TabListFrame.Parent = Sidebar
+TabListFrame.Active = true
+TabListFrame.BackgroundTransparency = 1
+TabListFrame.BorderSizePixel = 0
+TabListFrame.Position = UDim2.new(0, 8, 0, 8)
+TabListFrame.Size = UDim2.new(1, -16, 1, -80)
+TabListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+TabListFrame.ScrollBarThickness = 2
+TabListFrame.ScrollBarImageColor3 = Colors.AccentLight
+
+local TabListLayout = Instance.new("UIListLayout")
+TabListLayout.Parent = TabListFrame
+TabListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+TabListLayout.Padding = UDim.new(0, 6)
+
+AddConnection(TabListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    TabListFrame.CanvasSize = UDim2.new(0, 0, 0, TabListLayout.AbsoluteContentSize.Y + 12)
+end))
+
+local ProfileCard = Instance.new("Frame")
+ProfileCard.Parent = Sidebar
+ProfileCard.BackgroundColor3 = Colors.CardBg
+ProfileCard.BackgroundTransparency = Config.UITransparency * 0.65
+ProfileCard.Position = UDim2.new(0, 8, 1, -64)
+ProfileCard.Size = UDim2.new(1, -16, 0, 52)
+table.insert(UIReferences.Cards, ProfileCard)
+
+local ProfileCorner = Instance.new("UICorner")
+ProfileCorner.CornerRadius = UDim.new(0, 9)
+ProfileCorner.Parent = ProfileCard
+
+local ProfileStroke = Instance.new("UIStroke")
+ProfileStroke.Color = Colors.CardStroke
+ProfileStroke.Thickness = 1
+ProfileStroke.Transparency = 0.35
+ProfileStroke.Parent = ProfileCard
+table.insert(UIReferences.Strokes, ProfileStroke)
+
+local AvatarHead = Instance.new("ImageLabel")
+AvatarHead.Parent = ProfileCard
+AvatarHead.BackgroundColor3 = Colors.Background
+AvatarHead.Position = UDim2.new(0, 7, 0.5, -16)
+AvatarHead.Size = UDim2.new(0, 32, 0, 32)
+AvatarHead.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(LocalPlayer.UserId) .. "&w=150&h=150"
+
+local AvatarCorner = Instance.new("UICorner")
+AvatarCorner.CornerRadius = UDim.new(1, 0)
+AvatarCorner.Parent = AvatarHead
+
+local ProfileName = Instance.new("TextLabel")
+ProfileName.Parent = ProfileCard
+ProfileName.BackgroundTransparency = 1
+ProfileName.Position = UDim2.new(0, 46, 0, 8)
+ProfileName.Size = UDim2.new(1, -54, 0, 16)
+ProfileName.Font = Fonts.FontBold
+ProfileName.Text = string.sub(LocalPlayer.Name, 1, 5) .. "***"
+ProfileName.TextColor3 = Colors.TextPrimary
+ProfileName.TextXAlignment = Enum.TextXAlignment.Left
+TrackText(ProfileName, Fonts.ProfileTitle)
+
+local ProfileStatus = Instance.new("TextLabel")
+ProfileStatus.Parent = ProfileCard
+ProfileStatus.BackgroundTransparency = 1
+ProfileStatus.Position = UDim2.new(0, 46, 0, 26)
+ProfileStatus.Size = UDim2.new(1, -54, 0, 16)
+ProfileStatus.Font = Fonts.FontMedium
+ProfileStatus.Text = "สถานะ: พร้อมตกปลา"
+ProfileStatus.TextColor3 = Colors.AccentLight
+ProfileStatus.TextXAlignment = Enum.TextXAlignment.Left
+TrackText(ProfileStatus, Fonts.ProfileSub)
+
+local PagesHolder = Instance.new("Frame")
+PagesHolder.Name = "PagesHolder"
+PagesHolder.Parent = BodyFrame
+PagesHolder.BackgroundTransparency = 1
+PagesHolder.Position = UDim2.new(0, 195, 0, 10)
+PagesHolder.Size = UDim2.new(1, -205, 1, -20)
+
+local Tabs = {}
+local function CreateTab(tabName, order, leftTitle, rightTitle)
+    local TabBtn = Instance.new("TextButton")
+    TabBtn.Name = tabName .. "Tab"
+    TabBtn.Parent = TabListFrame
+    TabBtn.BackgroundColor3 = Colors.CardBg
+    TabBtn.BackgroundTransparency = Config.UITransparency * 0.65
+    TabBtn.BorderSizePixel = 0
+    TabBtn.Size = UDim2.new(1, 0, 0, 34)
+    TabBtn.AutoButtonColor = false
+    TabBtn.Text = ""
+    TabBtn.LayoutOrder = order
+    table.insert(UIReferences.Cards, TabBtn)
+
+    local TabCorner = Instance.new("UICorner")
+    TabCorner.CornerRadius = UDim.new(0, 8)
+    TabCorner.Parent = TabBtn
+
+    local TabPill = Instance.new("Frame")
+    TabPill.Parent = TabBtn
+    TabPill.AnchorPoint = Vector2.new(0, 0.5)
+    TabPill.BackgroundColor3 = Colors.TextSecondary
+    TabPill.Position = UDim2.new(0, 4, 0.5, 0)
+    TabPill.Size = UDim2.new(0, 4, 0, 14)
+
+    local PillCorner = Instance.new("UICorner")
+    PillCorner.CornerRadius = UDim.new(1, 0)
+    PillCorner.Parent = TabPill
+
+    local TabLabel = Instance.new("TextLabel")
+    TabLabel.Parent = TabBtn
+    TabLabel.BackgroundTransparency = 1
+    TabLabel.Position = UDim2.new(0, 16, 0, 0)
+    TabLabel.Size = UDim2.new(1, -20, 1, 0)
+    TabLabel.Font = Fonts.FontBold
+    TabLabel.Text = tabName
+    TabLabel.TextColor3 = Colors.TextSecondary
+    TabLabel.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TabLabel, Fonts.TabText)
+
+    local Page = Instance.new("Frame")
+    Page.Name = tabName .. "Page"
+    Page.Parent = PagesHolder
+    Page.BackgroundTransparency = 1
+    Page.Size = UDim2.new(1, 0, 1, 0)
+    Page.Visible = false
+
+    local function CreateColumn(colTitle, pos, size)
+        local ColFrame = Instance.new("Frame")
+        ColFrame.Parent = Page
+        ColFrame.BackgroundColor3 = Colors.ColumnBg
+        ColFrame.BackgroundTransparency = Config.UITransparency * 0.85
+        ColFrame.Position = pos
+        ColFrame.Size = size
+        table.insert(UIReferences.Sub, ColFrame)
+
+        local ColCorner = Instance.new("UICorner")
+        ColCorner.CornerRadius = UDim.new(0, 11)
+        ColCorner.Parent = ColFrame
+
+        local ColStroke = Instance.new("UIStroke")
+        ColStroke.Color = Colors.Stroke
+        ColStroke.Thickness = 1.1
+        ColStroke.Transparency = 0.3
+        ColStroke.Parent = ColFrame
+        table.insert(UIReferences.Strokes, ColStroke)
+
+        local ColTitleLbl = Instance.new("TextLabel")
+        ColTitleLbl.Parent = ColFrame
+        ColTitleLbl.BackgroundTransparency = 1
+        ColTitleLbl.Position = UDim2.new(0, 14, 0, 9)
+        ColTitleLbl.Size = UDim2.new(1, -28, 0, 22)
+        ColTitleLbl.Font = Fonts.FontHeading
+        ColTitleLbl.Text = colTitle
+        ColTitleLbl.TextColor3 = Colors.AccentLight
+        ColTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+        TrackText(ColTitleLbl, Fonts.SectionHeader)
+
+        local Scroll = Instance.new("ScrollingFrame")
+        Scroll.Parent = ColFrame
+        Scroll.Active = true
+        Scroll.BackgroundTransparency = 1
+        Scroll.BorderSizePixel = 0
+        Scroll.Position = UDim2.new(0, 8, 0, 40)
+        Scroll.Size = UDim2.new(1, -16, 1, -48)
+        Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+        Scroll.ScrollBarThickness = 4
+        Scroll.ScrollBarImageColor3 = Colors.AccentLight
+
+        local ListLayout = Instance.new("UIListLayout")
+        ListLayout.Parent = Scroll
+        ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+        ListLayout.Padding = UDim.new(0, 8)
+
+        AddConnection(ListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            Scroll.CanvasSize = UDim2.new(0, 0, 0, ListLayout.AbsoluteContentSize.Y + 14)
+        end))
+
+        return Scroll
+    end
+
+    local LeftCol = CreateColumn(leftTitle, UDim2.new(0, 0, 0, 0), UDim2.new(0.5, -4, 1, 0))
+    local RightCol = CreateColumn(rightTitle, UDim2.new(0.5, 4, 0, 0), UDim2.new(0.5, -4, 1, 0))
+
+    local TabData = {Button = TabBtn, Label = TabLabel, Pill = TabPill, Page = Page, Left = LeftCol, Right = RightCol}
+    table.insert(Tabs, TabData)
+
+    TabBtn.MouseButton1Click:Connect(function()
+        for _, t in ipairs(Tabs) do
+            t.Page.Visible = false
+            PlayTween(t.Button, TweenInfoSlow, {BackgroundColor3 = Colors.CardBg})
+            PlayTween(t.Label, TweenInfoSlow, {TextColor3 = Colors.TextSecondary})
+            PlayTween(t.Pill, TweenInfoSlow, {BackgroundColor3 = Colors.TextSecondary, Size = UDim2.new(0, 4, 0, 14)})
+        end
+        Page.Visible = true
+        PlayTween(TabBtn, TweenInfoSlow, {BackgroundColor3 = Colors.AccentDark})
+        PlayTween(TabLabel, TweenInfoSlow, {TextColor3 = Colors.Background})
+        PlayTween(TabPill, TweenInfoSlow, {BackgroundColor3 = Colors.Background, Size = UDim2.new(0, 5, 0, 28)})
+    end)
+
+    return TabData
+end
+
+local function AddToggle(parent, title, desc, default, callback)
+    local Card = Instance.new("Frame")
+    Card.Parent = parent
+    Card.BackgroundColor3 = Colors.CardBg
+    Card.BackgroundTransparency = Config.UITransparency * 0.65
+    Card.Size = UDim2.new(1, 0, 0, 52)
+    table.insert(UIReferences.Cards, Card)
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.Parent = Card
+
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.CardStroke
+    Stroke.Thickness = 1
+    Stroke.Transparency = 0.4
+    Stroke.Parent = Card
+    table.insert(UIReferences.Strokes, Stroke)
+
+    local TitleLbl = Instance.new("TextLabel")
+    TitleLbl.Parent = Card
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Position = UDim2.new(0, 12, 0, 8)
+    TitleLbl.Size = UDim2.new(1, -70, 0, 18)
+    TitleLbl.Font = Fonts.FontBold
+    TitleLbl.Text = title
+    TitleLbl.TextColor3 = Colors.TextPrimary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TitleLbl, Fonts.ItemTitle)
+
+    local DescLbl = Instance.new("TextLabel")
+    DescLbl.Parent = Card
+    DescLbl.BackgroundTransparency = 1
+    DescLbl.Position = UDim2.new(0, 12, 0, 28)
+    DescLbl.Size = UDim2.new(1, -70, 0, 18)
+    DescLbl.Font = Fonts.FontMedium
+    DescLbl.Text = desc
+    DescLbl.TextColor3 = Colors.TextSecondary
+    DescLbl.TextWrapped = true
+    DescLbl.TextXAlignment = Enum.TextXAlignment.Left
+    DescLbl.TextYAlignment = Enum.TextYAlignment.Top
+    TrackText(DescLbl, Fonts.ItemDesc)
+
+    local TglBtn = Instance.new("TextButton")
+    TglBtn.Parent = Card
+    TglBtn.BackgroundColor3 = default and Colors.AccentDark or Colors.Sidebar
+    TglBtn.Position = UDim2.new(1, -50, 0.5, -11)
+    TglBtn.Size = UDim2.new(0, 40, 0, 22)
+    TglBtn.AutoButtonColor = false
+    TglBtn.Text = ""
+
+    local TglCorner = Instance.new("UICorner")
+    TglCorner.CornerRadius = UDim.new(1, 0)
+    TglCorner.Parent = TglBtn
+
+    local TglStroke = Instance.new("UIStroke")
+    TglStroke.Color = default and Colors.AccentLight or Colors.Stroke
+    TglStroke.Thickness = 1
+    TglStroke.Parent = TglBtn
+
+    local Circle = Instance.new("Frame")
+    Circle.Parent = TglBtn
+    Circle.BackgroundColor3 = default and Colors.Background or Colors.TextSecondary
+    Circle.Position = default and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+    Circle.Size = UDim2.new(0, 18, 0, 18)
+
+    local CircleCorner = Instance.new("UICorner")
+    CircleCorner.CornerRadius = UDim.new(1, 0)
+    CircleCorner.Parent = Circle
+
+    local state = default
+    TglBtn.MouseButton1Click:Connect(function()
+        state = not state
+        local targetColor = state and Colors.AccentDark or Colors.Sidebar
+        local strokeColor = state and Colors.AccentLight or Colors.Stroke
+        local circlePos = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+        local circleColor = state and Colors.Background or Colors.TextSecondary
+
+        PlayTween(TglBtn, TweenInfoFast, {BackgroundColor3 = targetColor})
+        PlayTween(TglStroke, TweenInfoFast, {Color = strokeColor})
+        PlayTween(Circle, TweenInfoFast, {Position = circlePos, BackgroundColor3 = circleColor})
+
+        if callback then callback(state) end
+    end)
+end
+
+local function AddSlider(parent, title, min, max, default, isFloat, callback)
+    local Card = Instance.new("Frame")
+    Card.Parent = parent
+    Card.BackgroundColor3 = Colors.CardBg
+    Card.BackgroundTransparency = Config.UITransparency * 0.65
+    Card.Size = UDim2.new(1, 0, 0, 48)
+    table.insert(UIReferences.Cards, Card)
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.Parent = Card
+
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.CardStroke
+    Stroke.Thickness = 1
+    Stroke.Transparency = 0.4
+    Stroke.Parent = Card
+    table.insert(UIReferences.Strokes, Stroke)
+
+    local TitleLbl = Instance.new("TextLabel")
+    TitleLbl.Parent = Card
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Position = UDim2.new(0, 12, 0, 7)
+    TitleLbl.Size = UDim2.new(0.68, 0, 0, 18)
+    TitleLbl.Font = Fonts.FontBold
+    TitleLbl.Text = title
+    TitleLbl.TextColor3 = Colors.TextPrimary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TitleLbl, Fonts.ItemTitle)
+
+    local ValueLbl = Instance.new("TextLabel")
+    ValueLbl.Parent = Card
+    ValueLbl.BackgroundTransparency = 1
+    ValueLbl.Position = UDim2.new(0.68, 0, 0, 7)
+    ValueLbl.Size = UDim2.new(0.32, -12, 0, 18)
+    ValueLbl.Font = Fonts.FontHeading
+    ValueLbl.Text = isFloat and string.format("%.2f", default) or tostring(default)
+    ValueLbl.TextColor3 = Colors.AccentLight
+    ValueLbl.TextXAlignment = Enum.TextXAlignment.Right
+    TrackText(ValueLbl, Fonts.ItemTitle)
+
+    local SliderBar = Instance.new("TextButton")
+    SliderBar.Parent = Card
+    SliderBar.BackgroundColor3 = Colors.Sidebar
+    SliderBar.Position = UDim2.new(0, 12, 0, 31)
+    SliderBar.Size = UDim2.new(1, -24, 0, 6)
+    SliderBar.AutoButtonColor = false
+    SliderBar.Text = ""
+
+    local BarCorner = Instance.new("UICorner")
+    BarCorner.CornerRadius = UDim.new(1, 0)
+    BarCorner.Parent = SliderBar
+
+    local percent = math.clamp((default - min) / (max - min), 0, 1)
+    local Fill = Instance.new("Frame")
+    Fill.Parent = SliderBar
+    Fill.BackgroundColor3 = Colors.AccentDark
+    Fill.Size = UDim2.new(percent, 0, 1, 0)
+
+    local FillCorner = Instance.new("UICorner")
+    FillCorner.CornerRadius = UDim.new(1, 0)
+    FillCorner.Parent = Fill
+
+    local Knob = Instance.new("Frame")
+    Knob.Parent = SliderBar
+    Knob.BackgroundColor3 = Colors.AccentLight
+    Knob.Position = UDim2.new(percent, -7, 0.5, -7)
+    Knob.Size = UDim2.new(0, 14, 0, 14)
+
+    local KnobCorner = Instance.new("UICorner")
+    KnobCorner.CornerRadius = UDim.new(1, 0)
+    KnobCorner.Parent = Knob
+
+    local dragging = false
+    local function UpdateSlider(input)
+        local absPos = SliderBar.AbsolutePosition.X
+        local absSize = SliderBar.AbsoluteSize.X
+        if absSize <= 0 then return end
+        local p = math.clamp((input.Position.X - absPos) / absSize, 0, 1)
+        local val
+        if isFloat then
+            val = math.floor(((min + ((max - min) * p)) * 100) + 0.5) / 100
+            ValueLbl.Text = string.format("%.2f", val)
+        else
+            val = math.floor(min + ((max - min) * p) + 0.5)
+            ValueLbl.Text = tostring(val)
+        end
+        PlayTween(Fill, TweenInfo.new(0.06, Enum.EasingStyle.Sine), {Size = UDim2.new(p, 0, 1, 0)})
+        PlayTween(Knob, TweenInfo.new(0.06, Enum.EasingStyle.Sine), {Position = UDim2.new(p, -7, 0.5, -7)})
+        if callback then callback(val) end
+    end
+
+    AddConnection(SliderBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            parent.ScrollingEnabled = false
+            UpdateSlider(input)
+        end
+    end))
+    AddConnection(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if dragging then
+                dragging = false
+                parent.ScrollingEnabled = true
+            end
+        end
+    end))
+    AddConnection(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            UpdateSlider(input)
+        end
+    end))
+end
+
+local function AddButton(parent, title, btnText, callback)
+    local Card = Instance.new("Frame")
+    Card.Parent = parent
+    Card.BackgroundColor3 = Colors.CardBg
+    Card.BackgroundTransparency = Config.UITransparency * 0.65
+    Card.Size = UDim2.new(1, 0, 0, 48)
+    table.insert(UIReferences.Cards, Card)
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.Parent = Card
+
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.CardStroke
+    Stroke.Thickness = 1
+    Stroke.Transparency = 0.4
+    Stroke.Parent = Card
+    table.insert(UIReferences.Strokes, Stroke)
+
+    local TitleLbl = Instance.new("TextLabel")
+    TitleLbl.Parent = Card
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Position = UDim2.new(0, 12, 0, 0)
+    TitleLbl.Size = UDim2.new(1, -110, 1, 0)
+    TitleLbl.Font = Fonts.FontBold
+    TitleLbl.Text = title
+    TitleLbl.TextColor3 = Colors.TextPrimary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TitleLbl, Fonts.ItemTitle)
+
+    local Btn = Instance.new("TextButton")
+    Btn.Parent = Card
+    Btn.BackgroundColor3 = Colors.AccentDark
+    Btn.Position = UDim2.new(1, -94, 0.5, -14)
+    Btn.Size = UDim2.new(0, 84, 0, 28)
+    Btn.AutoButtonColor = false
+    Btn.Font = Fonts.FontBold
+    Btn.Text = btnText
+    Btn.TextColor3 = Colors.Background
+    TrackText(Btn, Fonts.ControlText)
+
+    local BtnCorner = Instance.new("UICorner")
+    BtnCorner.CornerRadius = UDim.new(0, 6)
+    BtnCorner.Parent = Btn
+
+    Btn.MouseButton1Click:Connect(function()
+        PlayTween(Btn, TweenInfoFast, {BackgroundColor3 = Colors.AccentLight})
+        task.delay(0.15, function() PlayTween(Btn, TweenInfoFast, {BackgroundColor3 = Colors.AccentDark}) end)
+        if callback then callback(Btn) end
+    end)
+end
+
+-- สร้างแท็บ
+local TabFish = CreateTab("ออโต้ตกปลา", 1, "ระบบโยนเบ็ดและตวัดเบ็ด", "ระบบสู้ปลาและขายปลา")
+local TabTween = CreateTab("ทวีนเดินทาง", 2, "จุดหมายในแผนที่ (Tween)", "แม่น้ำ บ้าน และยานพาหนะ")
+local TabESP = CreateTab("มองทะลุ & บอส", 3, "บอสแม่น้ำและฝูงปลา", "ปรับแต่ง ESP ผู้เล่น")
+local TabChar = CreateTab("ตัวละคร & FPS", 4, "การเคลื่อนไหวและกระโดด", "รางวัลสมุดปลา & บูสต์ FPS")
+local TabSettings = CreateTab("ตั้งค่าเมนู", 5, "ปรับแต่งธีมและกันแบน", "เปลี่ยนสีธีม & ปิดสคริปต์")
+
+-- Tab 1
+AddToggle(TabFish.Left, "เปิด/ปิด ออโต้ตกปลา (Auto Fish)", "โยนเบ็ด กรอสาย ตวัดเบ็ด สู้ปลา และดึงขึ้นฝั่งอัตโนมัติ", Config.AutoFish, function(v)
+    Config.AutoFish = v
+    ProfileStatus.Text = v and "สถานะ: กำลังออโต้ตกปลา" or "สถานะ: พร้อมตกปลา"
+end)
+
+AddToggle(TabFish.Left, "กดตวัด & สู้ปลาอัตโนมัติ (PC & มือถือ)", "จำลองการแตะ/คลิกปุ่มตกปลาและส่งคำสั่งทันทีที่ปลาติดเบ็ด", Config.AutoHookTap, function(v)
+    Config.AutoHookTap = v
+end)
+
+AddSlider(TabFish.Left, "ดีเลย์ตวัดเบ็ด (วินาที)", 0, 1.5, Config.HooksetDelay, true, function(v)
+    Config.HooksetDelay = v
+end)
+
+local function AddDualButton(parent, title, text1, text2, callback)
+    local Card = Instance.new("Frame")
+    Card.Parent = parent
+    Card.BackgroundColor3 = Colors.CardBg
+    Card.BackgroundTransparency = Config.UITransparency * 0.65
+    Card.Size = UDim2.new(1, 0, 0, 60)
+    table.insert(UIReferences.Cards, Card)
+    
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.Parent = Card
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.CardStroke
+    Stroke.Thickness = 1
+    Stroke.Transparency = 0.4
+    Stroke.Parent = Card
+    table.insert(UIReferences.Strokes, Stroke)
+    
+    local TitleLbl = Instance.new("TextLabel")
+    TitleLbl.Parent = Card
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Position = UDim2.new(0, 12, 0, 8)
+    TitleLbl.Size = UDim2.new(1, -24, 0, 18)
+    TitleLbl.Font = Fonts.FontBold
+    TitleLbl.Text = title
+    TitleLbl.TextColor3 = Colors.TextPrimary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TitleLbl, Fonts.ItemTitle)
+    
+    local Holder = Instance.new("Frame")
+    Holder.Parent = Card
+    Holder.BackgroundColor3 = Colors.Sidebar
+    Holder.Position = UDim2.new(0, 12, 0, 30)
+    Holder.Size = UDim2.new(1, -24, 0, 22)
+    local HCorner = Instance.new("UICorner")
+    HCorner.CornerRadius = UDim.new(0, 6)
+    HCorner.Parent = Holder
+    
+    local Btn1 = Instance.new("TextButton")
+    Btn1.Parent = Holder
+    Btn1.BackgroundColor3 = Colors.AccentDark
+    Btn1.Size = UDim2.new(0.5, 0, 1, 0)
+    Btn1.AutoButtonColor = false
+    Btn1.Font = Fonts.FontBold
+    Btn1.Text = text1
+    Btn1.TextColor3 = Colors.Background
+    TrackText(Btn1, Fonts.ControlText)
+    local B1C = Instance.new("UICorner")
+    B1C.CornerRadius = UDim.new(0, 6)
+    B1C.Parent = Btn1
+    
+    local Btn2 = Instance.new("TextButton")
+    Btn2.Parent = Holder
+    Btn2.BackgroundColor3 = Colors.Sidebar
+    Btn2.Position = UDim2.new(0.5, 0, 0, 0)
+    Btn2.Size = UDim2.new(0.5, 0, 1, 0)
+    Btn2.AutoButtonColor = false
+    Btn2.Font = Fonts.FontBold
+    Btn2.Text = text2
+    Btn2.TextColor3 = Colors.TextSecondary
+    TrackText(Btn2, Fonts.ControlText)
+    local B2C = Instance.new("UICorner")
+    B2C.CornerRadius = UDim.new(0, 6)
+    B2C.Parent = Btn2
+    
+    Btn1.MouseButton1Click:Connect(function()
+        PlayTween(Btn1, TweenInfoFast, {BackgroundColor3 = Colors.AccentDark, TextColor3 = Colors.Background})
+        PlayTween(Btn2, TweenInfoFast, {BackgroundColor3 = Colors.Sidebar, TextColor3 = Colors.TextSecondary})
+        if callback then callback(text1) end
+    end)
+    Btn2.MouseButton1Click:Connect(function()
+        PlayTween(Btn2, TweenInfoFast, {BackgroundColor3 = Colors.AccentDark, TextColor3 = Colors.Background})
+        PlayTween(Btn1, TweenInfoFast, {BackgroundColor3 = Colors.Sidebar, TextColor3 = Colors.TextSecondary})
+        if callback then callback(text2) end
+    end)
+end
+
+AddDualButton(TabFish.Left, "ระยะโยนเบ็ด (Cast Distance)", "ไกล (Far)", "กลาง (Medium)", function(v)
+    Config.CastDistance = v
+    Config.CastHold = (v == "ไกล (Far)") and 0.55 or 0.36
+end)
+
+AddSlider(TabFish.Left, "เวลาชาร์จโยนเบ็ด (วินาที)", 0.1, 1.0, Config.CastHold, true, function(v)
+    Config.CastHold = v
+end)
+
+AddToggle(TabFish.Left, "กรอสายขณะล่อปลา (Auto Reel)", "กรอสายเข้าช้าๆ เพื่อล่อปลามากินเหยื่อ", Config.AutoReelLure, function(v)
+    Config.AutoReelLure = v
+end)
+
+AddSlider(TabFish.Left, "ความเร็วกรอสายล่อปลา", 0.1, 50, Config.ReelSpeed, true, function(v)
+    Config.ReelSpeed = v
+end)
+
+AddToggle(TabFish.Left, "กระตุกเหยื่ออัตโนมัติ (Auto Jerk)", "กระตุกเหยื่อปลอมเป็นจังหวะระหว่างล่อปลา", Config.AutoJerk, function(v)
+    Config.AutoJerk = v
+end)
+
+AddSlider(TabFish.Left, "ดีเลย์กระตุกเหยื่อ (วินาที)", 0.3, 3.0, Config.JerkDelay, true, function(v)
+    Config.JerkDelay = v
+end)
+
+AddToggle(TabFish.Right, "กันสายขาดอัจฉริยะ (Smart Fight)", "หยุดดึงและผ่อนรอกทันทีเมื่อแรงตึงสายสูงหรือปลาคลั่ง", Config.SmartFight, function(v)
+    Config.SmartFight = v
+end)
+
+AddSlider(TabFish.Right, "เกณฑ์แรงตึงสายสูงสุด", 0.5, 0.95, Config.MaxTension, true, function(v)
+    Config.MaxTension = v
+end)
+
+AddToggle(TabFish.Right, "เอียงคันเบ็ดอัตโนมัติ (Auto Steer)", "เอียงคันเบ็ดซ้าย-ขวาตามทิศทางปลาและปลดตออัตโนมัติ", Config.AutoSteer, function(v)
+    Config.AutoSteer = v
+end)
+
+AddToggle(TabFish.Right, "ดึงสู้ปลารัวความเร็วสูง (Fast Tug)", "เร่งจังหวะดึงสู้ปลาเมื่อแรงตึงสายอยู่ในระดับปลอดภัย", Config.FastTug, function(v)
+    Config.FastTug = v
+end)
+
+AddToggle(TabFish.Right, "ดึงสู้โดยไม่กรอสายพร้อมกัน", "สลับกรอเฉพาะตอนสายหย่อน ลดแรงตึงป้องกันสายขาด", Config.NoReelTug, function(v)
+    Config.NoReelTug = v
+end)
+
+AddToggle(TabFish.Right, "ขายปลาอัตโนมัติ (Auto Sell)", "ส่งคำสั่งขายปลาทั้งหมดเมื่อจำนวนปลาในถังถึงเป้า", Config.AutoSell, function(v)
+    Config.AutoSell = v
+end)
+
+AddSlider(TabFish.Right, "จำนวนปลาในถังก่อนขาย", 1, 50, Config.SellThreshold, false, function(v)
+    Config.SellThreshold = v
+end)
+
+AddButton(TabFish.Right, "ขายปลาในถังทั้งหมด", "ขายทันที", function(btn)
+    if RemoteInput then
+        RemoteInput:FireServer("sell", {all = true})
+        btn.Text = "ขายสำเร็จ!"
+        task.wait(1.2)
+        btn.Text = "ขายทันที"
+    end
+end)
+
+-- Tab 2
+local Waypoints = {
+    Market = Vector3.new(-1829.6, 7.4, 197.8),
+    Pier = Vector3.new(-8.6, 4.5, 73.1),
+    Noodle = Vector3.new(29.6, 3.5, 180),
+    Coffee = Vector3.new(-1366.7, 18.4, -171),
+    Reservoir = Vector3.new(0, 10, -450),
+    Dam = Vector3.new(0, 540, -160),
+    MainRiver = Vector3.new(0, 5, 796),
+    Downstream = Vector3.new(0, 170, 1200)
+}
+
+local function TweenTo(cf)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+    if _G.CurrentTween then pcall(function() _G.CurrentTween:Cancel() end) end
+    local speed = Config.TweenSpeed or 65
+    local dist = (cf.Position - hrp.Position).Magnitude
+    local time = math.max(0.5, dist / speed)
+    local bv = Instance.new("BodyVelocity")
+    bv.Velocity = Vector3.new(0, 0, 0)
+    bv.MaxForce = Vector3.new(1000000, 1000000, 1000000)
+    bv.Parent = hrp
+    local conn
+    conn = RunService.Stepped:Connect(function()
+        if not hrp or not char then if conn then conn:Disconnect() end return end
+        for _, part in ipairs(char:GetDescendants()) do if part:IsA("BasePart") then part.CanCollide = false end end
+    end)
+    local tween = TweenService:Create(hrp, TweenInfo.new(time, Enum.EasingStyle.Linear), {CFrame = cf})
+    _G.CurrentTween = tween
+    tween.Completed:Connect(function()
+        if conn then conn:Disconnect() end
+        if bv then bv:Destroy() end
+        if char and not Config.Noclip then
+            for _, part in ipairs(char:GetDescendants()) do if part:IsA("BasePart") then part.CanCollide = true end end
+        end
+    end)
+    tween:Play()
+end
+
+AddSlider(TabTween.Left, "ความเร็วการทวีน (Studs/วิ)", 20, 200, Config.TweenSpeed, false, function(v) Config.TweenSpeed = v end)
+AddButton(TabTween.Left, "ตลาดปลา (Fish Market)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Market)) end)
+AddButton(TabTween.Left, "ท่าเรือแพตกปลา (Bait Pier)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Pier)) end)
+AddButton(TabTween.Left, "ร้านก๋วยเตี๋ยวริมน้ำ", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Noodle)) end)
+AddButton(TabTween.Left, "ร้านกาแฟริมทาง (Coffee Shop)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Coffee)) end)
+AddButton(TabTween.Left, "อ่างเก็บน้ำ (Reservoir)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Reservoir)) end)
+AddButton(TabTween.Left, "สันเขื่อน (Dam Crest)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Dam)) end)
+AddButton(TabTween.Right, "แม่น้ำสายหลัก (Main River)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.MainRiver)) end)
+AddButton(TabTween.Right, "แม่น้ำตอนล่าง (Downstream)", "ทวีนไป", function() TweenTo(CFrame.new(Waypoints.Downstream)) end)
+AddButton(TabTween.Right, "บ้านของฉัน (My Plot)", "ทวีนกลับบ้าน", function()
+    local plotNum = LocalPlayer:GetAttribute("Plot")
+    local town = Workspace:FindFirstChild("Town")
+    local plots = town and town:FindFirstChild("Plots")
+    local plot = plots and plots:FindFirstChild("Plot" .. tostring(plotNum))
+    if plot then TweenTo(plot:GetPivot() + Vector3.new(0, 3, 0)) end
+end)
+AddButton(TabTween.Right, "ยกเลิกการทวีนกลางทาง", "หยุดทวีน", function()
+    if _G.CurrentTween then pcall(function() _G.CurrentTween:Cancel() end) end
+    local char = LocalPlayer.Character
+    if char then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BodyVelocity") then p:Destroy() end
+            if p:IsA("BasePart") then p.CanCollide = true end
+        end
+    end
+end)
+AddButton(TabTween.Right, "เรียกเรือหางยาว (Longtail)", "เสกเรือ", function() if RemoteGarage then RemoteGarage:FireServer("boat", "longtail") end end)
+AddButton(TabTween.Right, "เก็บเรือเข้าโรงเก็บ", "เก็บเรือ", function() if RemoteGarage then RemoteGarage:FireServer("boatAway") end end)
+AddButton(TabTween.Right, "เรียกช้างมารับ (Elephant)", "เรียกช้าง", function() if RemoteGarage then RemoteGarage:FireServer("elephantCome") end end)
+
+-- Tab 3
+AddToggle(TabESP.Left, "แจ้งเตือนบอสแม่น้ำเกิด", "แสดงแถบแจ้งเตือนเมื่อบอสเกิดหรือเข้าใกล้รัศมี", Config.BossAlert, function(v) Config.BossAlert = v end)
+AddToggle(TabESP.Left, "เปิดเรดาร์ตรวจคุณภาพน้ำ", "เปิดระบบเรดาร์ค้นหาฝูงปลาในน้ำ", Config.RadarMode, function(v)
+    Config.RadarMode = v
+    if RemoteInput then RemoteInput:FireServer("radarSwap", v) end
+end)
+AddToggle(TabESP.Left, "ไฮไลท์ฝูงปลา (Fish Schools)", "เรืองแสงตำแหน่งฝูงปลาและจุดปลาชุกชุมในแม่น้ำ", Config.FishSchoolESP, function(v) Config.FishSchoolESP = v end)
+AddToggle(TabESP.Left, "มองทะลุผู้เล่น (Player ESP)", "แสดงกรอบ ไฮไลท์ ชื่อ และระยะห่างผู้เล่นทุกคน", Config.ESPMaster, function(v) Config.ESPMaster = v end)
+
+local function AddColorPicker(parent, title, colors, callback)
+    local Card = Instance.new("Frame")
+    Card.Parent = parent
+    Card.BackgroundColor3 = Colors.CardBg
+    Card.BackgroundTransparency = Config.UITransparency * 0.65
+    Card.Size = UDim2.new(1, 0, 0, 68)
+    table.insert(UIReferences.Cards, Card)
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.Parent = Card
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.CardStroke
+    Stroke.Thickness = 1
+    Stroke.Transparency = 0.4
+    Stroke.Parent = Card
+    table.insert(UIReferences.Strokes, Stroke)
+
+    local TitleLbl = Instance.new("TextLabel")
+    TitleLbl.Parent = Card
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Position = UDim2.new(0, 12, 0, 6)
+    TitleLbl.Size = UDim2.new(0.65, 0, 0, 18)
+    TitleLbl.Font = Fonts.FontBold
+    TitleLbl.Text = title
+    TitleLbl.TextColor3 = Colors.TextPrimary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TitleLbl, Fonts.ItemTitle)
+
+    local ValLbl = Instance.new("TextLabel")
+    ValLbl.Parent = Card
+    ValLbl.BackgroundTransparency = 1
+    ValLbl.Position = UDim2.new(0.65, 0, 0, 6)
+    ValLbl.Size = UDim2.new(0.35, -12, 0, 18)
+    ValLbl.Font = Fonts.FontBold
+    ValLbl.Text = colors[1].Name
+    ValLbl.TextColor3 = colors[1].Color
+    ValLbl.TextXAlignment = Enum.TextXAlignment.Right
+    TrackText(ValLbl, Fonts.ControlText)
+
+    local Holder = Instance.new("Frame")
+    Holder.Parent = Card
+    Holder.BackgroundTransparency = 1
+    Holder.Position = UDim2.new(0, 12, 0, 32)
+    Holder.Size = UDim2.new(1, -24, 0, 26)
+
+    local UIList = Instance.new("UIListLayout")
+    UIList.Parent = Holder
+    UIList.FillDirection = Enum.FillDirection.Horizontal
+    UIList.VerticalAlignment = Enum.VerticalAlignment.Center
+    UIList.Padding = UDim.new(0, 6)
+
+    local strokes = {}
+    for _, col in ipairs(colors) do
+        local Btn = Instance.new("TextButton")
+        Btn.Parent = Holder
+        Btn.BackgroundColor3 = col.Color
+        Btn.Size = UDim2.new(0, 22, 0, 22)
+        Btn.AutoButtonColor = false
+        Btn.Text = ""
+
+        local BC = Instance.new("UICorner")
+        BC.CornerRadius = UDim.new(1, 0)
+        BC.Parent = Btn
+
+        local BS = Instance.new("UIStroke")
+        BS.Color = Color3.fromRGB(255, 255, 255)
+        BS.Thickness = (col.Name == colors[1].Name) and 2 or 0
+        BS.Parent = Btn
+        table.insert(strokes, BS)
+
+        Btn.MouseButton1Click:Connect(function()
+            for _, s in ipairs(strokes) do s.Thickness = 0 end
+            BS.Thickness = 2
+            ValLbl.Text = col.Name
+            ValLbl.TextColor3 = col.Color
+            if callback then callback(col.Color) end
+        end)
+    end
+end
+
+AddColorPicker(TabESP.Right, "เลือกสี ESP และไฮไลท์", ESPColors, function(c) Config.ESPColor = c end)
+AddToggle(TabESP.Right, "โหมดสีรุ้ง (Rainbow ESP)", "ไล่เฉดสี RGB อัตโนมัติทั้งกรอบและไฮไลท์", Config.ESPRainbow, function(v) Config.ESPRainbow = v end)
+AddToggle(TabESP.Right, "แสดงชื่อและระยะห่าง (เมตร)", "แสดงชื่อผู้เล่นและระยะห่างเหนือศีรษะ", Config.ESPNameDist, function(v) Config.ESPNameDist = v end)
+AddSlider(TabESP.Right, "ระยะมองทะลุสูงสุด (เมตร)", 100, 5000, Config.ESPMaxDist, false, function(v) Config.ESPMaxDist = v end)
+
+-- Tab 4
+AddToggle(TabChar.Left, "วิ่งไวพิเศษ (Speed Boost)", "เพิ่มความเร็วการเดินและวิ่งของตัวละคร", Config.SpeedBoost, function(v)
+    Config.SpeedBoost = v
+    if not v and LocalPlayer.Character then
+        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = 16 end
+    end
+end)
+AddSlider(TabChar.Left, "ระดับความเร็ววิ่ง", 16, 150, Config.WalkSpeed, false, function(v) Config.WalkSpeed = v end)
+AddToggle(TabChar.Left, "กระโดดสูงพิเศษ (High Jump)", "เพิ่มแรงกระโดดของตัวละคร", Config.HighJump, function(v)
+    Config.HighJump = v
+    if not v and LocalPlayer.Character then
+        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.JumpPower = 50 end
+    end
+end)
+AddSlider(TabChar.Left, "ระดับความสูงกระโดด", 50, 300, Config.JumpPower, false, function(v) Config.JumpPower = v end)
+AddToggle(TabChar.Left, "กระโดดไม่จำกัด (Inf Jump)", "กระโดดกลางอากาศได้ต่อเนื่องทั้งมือถือและคอม", Config.InfiniteJump, function(v) Config.InfiniteJump = v end)
+AddToggle(TabChar.Left, "เดินทะลุกำแพง (Noclip)", "เดินทะลุสิ่งกีดขวาง ต้นไม้ และรั้วได้ทั้งหมด", Config.Noclip, function(v) Config.Noclip = v end)
+AddToggle(TabChar.Left, "โหมดบินอิสระ (Fly Mode)", "บินสำรวจตามทิศทางกล้องได้ทั้งมือถือและคอม", Config.FlyMode, function(v) Config.FlyMode = v end)
+AddSlider(TabChar.Left, "ความเร็วการบิน", 15, 150, Config.FlySpeed, false, function(v) Config.FlySpeed = v end)
+AddButton(TabChar.Right, "รับรางวัลสมุดปลาทั้งหมด", "กดรับทั้งหมด", function(btn)
+    if RemoteInput then
+        btn.Text = "รับสำเร็จ!"
+        local fishes = {"chado", "barb", "catfish", "channa", "kasong", "plajad", "redtilapia", "tilapia", "featherback", "pacu", "peacockbass", "carp", "gourami"}
+        for _, f in ipairs(fishes) do
+            RemoteInput:FireServer("bookClaim", f)
+            task.wait(0.2)
+        end
+        task.wait(1)
+        btn.Text = "กดรับทั้งหมด"
+    end
+end)
+AddToggle(TabChar.Right, "ลดเอฟเฟกต์ (ลดแลค)", "ปิดอนุภาค ควัน และเอฟเฟกต์ฟุ้งกระจายในแมพ", Config.ReduceEffects, function(v)
+    Config.ReduceEffects = v
+    if v then
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("ParticleEmitter") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then obj.Enabled = false end
+        end
+    end
+end)
+AddToggle(TabChar.Right, "ลดกราฟิกพื้นผิว (Low Graphics)", "ปรับวัสดุแมพให้เรียบเนียนและปิดเงาเพิ่มความลื่น", Config.LowGraphics, function(v)
+    Config.LowGraphics = v
+    Lighting.GlobalShadows = not v
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and not (LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character)) then
+            obj.Material = v and Enum.Material.SmoothPlastic or Enum.Material.Plastic
+            obj.Reflectance = 0
+        elseif obj:IsA("Decal") or obj:IsA("Texture") then
+            obj.Transparency = v and 1 or 0
+        end
+    end
+end)
+AddToggle(TabChar.Right, "บูสต์ FPS สูงสุด (FPS Boost)", "ปิดหมอกและเอฟเฟกต์แสงโพสต์เพื่อเพิ่มเฟรมเรตสูงสุด", Config.FPSBoost, function(v)
+    Config.FPSBoost = v
+    if v then
+        Lighting.FogEnd = 999999
+        for _, obj in ipairs(Lighting:GetChildren()) do
+            if obj:IsA("PostEffect") and obj.Name ~= "ProScriptBlur" then obj.Enabled = false end
+        end
+    end
+end)
+
+-- Tab 5
+AddSlider(TabSettings.Left, "ขนาดตัวอักษร (%)", 90, 125, Config.UIFontScale, false, function(v) UpdateFontScale(v) end)
+AddSlider(TabSettings.Left, "ความโปร่งใสพื้นหลัง (%)", 0, 80, Config.UITransparency * 100, false, function(v) UpdateTransparency(v / 100) end)
+AddToggle(TabSettings.Left, "เบลอฉากหลังขณะเปิดเมนู", "เปิดเอฟเฟกต์เบลอภาพพื้นหลังเพื่อความสมูทสบายตา", Config.UIBlur, function(v)
+    Config.UIBlur = v
+    Blur.Enabled = v and IsWindowVisible and not IsMinimized
+end)
+AddToggle(TabSettings.Left, "กันแบนและกันโหวตเตะ (Anti-Ban)", "บล็อกคำสั่ง VoteKick, AdminPoll และ Kick อัตโนมัติ", Config.AntiBan, function(v) Config.AntiBan = v end)
+AddToggle(TabSettings.Left, "ป้องกันหลุดเมื่ออยู่นิ่ง (Anti-AFK)", "ขยับสถานะจำลองอัตโนมัติไม่ให้โดนเตะออกจากเซิร์ฟ", Config.AntiAFK, function(v) Config.AntiAFK = v end)
+
+local ThemePresets = {
+    {Name = "Green", AccentLight = Color3.fromRGB(72, 232, 134), AccentDark = Color3.fromRGB(38, 194, 121), Stroke = Color3.fromRGB(48, 86, 62), CardStroke = Color3.fromRGB(40, 64, 53)},
+    {Name = "Red", AccentLight = Color3.fromRGB(255, 75, 75), AccentDark = Color3.fromRGB(200, 45, 45), Stroke = Color3.fromRGB(130, 40, 40), CardStroke = Color3.fromRGB(80, 30, 30)},
+    {Name = "Blue", AccentLight = Color3.fromRGB(65, 175, 255), AccentDark = Color3.fromRGB(35, 130, 220), Stroke = Color3.fromRGB(40, 75, 120), CardStroke = Color3.fromRGB(30, 55, 90)},
+    {Name = "Black", AccentLight = Color3.fromRGB(150, 150, 150), AccentDark = Color3.fromRGB(80, 80, 80), Stroke = Color3.fromRGB(45, 45, 45), CardStroke = Color3.fromRGB(35, 35, 35)},
+    {Name = "White", AccentLight = Color3.fromRGB(255, 255, 255), AccentDark = Color3.fromRGB(210, 210, 210), Stroke = Color3.fromRGB(180, 180, 180), CardStroke = Color3.fromRGB(140, 140, 140)}
+}
+
+local function SetMenuTheme(theme)
+    Colors.AccentLight = theme.AccentLight
+    Colors.AccentDark = theme.AccentDark
+    Colors.Stroke = theme.Stroke
+    Colors.CardStroke = theme.CardStroke
+
+    for _, st in ipairs(UIReferences.Strokes) do
+        if st and st.Parent then
+            if st.Parent == MainFrame or st.Parent == Sidebar or st.Parent == OpenButton then
+                PlayTween(st, TweenInfoFast, {Color = theme.Stroke})
+            else
+                PlayTween(st, TweenInfoFast, {Color = theme.CardStroke})
+            end
+        end
+    end
+    SubTitleLbl.TextColor3 = theme.AccentLight
+    OpenIndicator.BackgroundColor3 = theme.AccentLight
+    ProfileStatus.TextColor3 = theme.AccentLight
+    LogoStroke.Color = theme.AccentLight
+    OpenStroke.Color = theme.AccentLight
+end
+
+local function AddThemeSelector(parent)
+    local Card = Instance.new("Frame")
+    Card.Parent = parent
+    Card.BackgroundColor3 = Colors.CardBg
+    Card.BackgroundTransparency = Config.UITransparency * 0.65
+    Card.Size = UDim2.new(1, 0, 0, 75)
+    table.insert(UIReferences.Cards, Card)
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.Parent = Card
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.CardStroke
+    Stroke.Thickness = 1
+    Stroke.Transparency = 0.4
+    Stroke.Parent = Card
+    table.insert(UIReferences.Strokes, Stroke)
+
+    local TitleLbl = Instance.new("TextLabel")
+    TitleLbl.Parent = Card
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Position = UDim2.new(0, 12, 0, 8)
+    TitleLbl.Size = UDim2.new(1, -24, 0, 18)
+    TitleLbl.Font = Fonts.FontBold
+    TitleLbl.Text = "Theme Color (เปลี่ยนสีธีม & ขอบ)"
+    TitleLbl.TextColor3 = Colors.TextPrimary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TrackText(TitleLbl, Fonts.ItemTitle)
+
+    local Holder = Instance.new("Frame")
+    Holder.Parent = Card
+    Holder.BackgroundTransparency = 1
+    Holder.Position = UDim2.new(0, 12, 0, 34)
+    Holder.Size = UDim2.new(1, -24, 0, 28)
+
+    local UIList = Instance.new("UIListLayout")
+    UIList.Parent = Holder
+    UIList.FillDirection = Enum.FillDirection.Horizontal
+    UIList.VerticalAlignment = Enum.VerticalAlignment.Center
+    UIList.Padding = UDim.new(0, 6)
+
+    for _, theme in ipairs(ThemePresets) do
+        local Btn = Instance.new("TextButton")
+        Btn.Parent = Holder
+        Btn.BackgroundColor3 = theme.AccentDark
+        Btn.Size = UDim2.new(0, 52, 0, 26)
+        Btn.AutoButtonColor = false
+        Btn.Font = Fonts.FontBold
+        Btn.Text = theme.Name
+        Btn.TextColor3 = (theme.Name == "White") and Color3.fromRGB(20, 20, 20) or Color3.fromRGB(255, 255, 255)
+        TrackText(Btn, 11)
+
+        local BC = Instance.new("UICorner")
+        BC.CornerRadius = UDim.new(0, 6)
+        BC.Parent = Btn
+
+        local BS = Instance.new("UIStroke")
+        BS.Color = theme.AccentLight
+        BS.Thickness = 1.2
+        BS.Parent = Btn
+
+        Btn.MouseButton1Click:Connect(function() SetMenuTheme(theme) end)
+    end
+end
+
+AddThemeSelector(TabSettings.Right)
+
+AddButton(TabSettings.Right, "ปิดการทำงานทั้งหมด", "ปิดสคริปต์ถาวร", function()
+    Config.AutoFish = false
+    CleanupHub()
+    if Blur then Blur:Destroy() end
+    ScreenGui:Destroy()
+end)
+
+Tabs[1].Page.Visible = true
+Tabs[1].Button.BackgroundColor3 = Colors.AccentDark
+Tabs[1].Label.TextColor3 = Colors.Background
+Tabs[1].Pill.BackgroundColor3 = Colors.Background
+Tabs[1].Pill.Size = UDim2.new(0, 5, 0, 28)
+
+-- Window Resizing Logic
+local resizing = false
+local resizeStart, startWindowSize
+AddConnection(ResizeHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        resizing = true
+        resizeStart = input.Position
+        startWindowSize = MainFrame.Size
+        input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then resizing = false end end)
+    end
+end))
+AddConnection(UserInputService.InputChanged:Connect(function(input)
+    if resizing and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and not IsMinimized then
+        local delta = input.Position - resizeStart
+        local scale = WindowScale.Scale > 0 and WindowScale.Scale or 1
+        local newW = math.clamp(startWindowSize.X.Offset + (delta.X / scale), 550, 1000)
+        local newH = math.clamp(startWindowSize.Y.Offset + (delta.Y / scale), 350, 700)
+        MainFrame.Size = UDim2.new(0, newW, 0, newH)
+        SavedSize = MainFrame.Size
+    end
+end))
+
+pcall(function()
+    if HookMetamethod and GetNamecallMethod then
+        local oldNamecall
+        oldNamecall = HookMetamethod(game, "__namecall", NewCClosure(function(self, ...)
+            if Config.AntiBan and not CheckCaller() then
+                local method = GetNamecallMethod()
+                if (method == "Kick" or method == "Ban") and self == LocalPlayer then return nil end
+                if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
+                    if self.Name == "VoteKick" or self.Name == "AdminPoll" then return nil end
+                end
+            end
+            return oldNamecall(self, ...)
+        end))
+    end
+end)
+
+AddConnection(LocalPlayer.Idled:Connect(function()
+    if Config.AntiAFK then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+    end
+end))
+
+-- ==========================================================
+--  FIXED AUTO FISH & REAL-TIME COMBAT ENGINE (แก้ปัญหาปลาบึก/สลับโหมด)
+-- ==========================================================
+
+local function GetFishingUIButtons()
+    local buttons = {}
+    local ui = PlayerGui:FindFirstChild("FishingUI")
+    if ui then
+        local reel = ui:FindFirstChild("Reel")
+        local main = reel and reel:FindFirstChild("Main")
+        if main and main:IsA("GuiButton") then table.insert(buttons, main) end
+        for _, desc in ipairs(ui:GetDescendants()) do
+            if desc:IsA("GuiButton") and desc.Visible and desc ~= main then
+                local name = string.lower(desc.Name)
+                if string.find(name, "main") or string.find(name, "strike") or string.find(name, "hook") or string.find(name, "pull") or string.find(name, "tap") or string.find(name, "cast") or string.find(name, "reel") then
+                    table.insert(buttons, desc)
+                end
+            end
+        end
+    end
+    return buttons
+end
+
+local function SimulateClick(delayTime)
+    local buttons = GetFishingUIButtons()
+    local targetBtn = buttons[1]
+    if FireSignal and #buttons > 0 then
+        for _, b in ipairs(buttons) do
+            pcall(function() FireSignal(b.MouseButton1Down) end)
+            pcall(function() FireSignal(b.InputBegan, {UserInputType = Enum.UserInputType.Touch}) end)
+        end
+    end
+    
+    local rx, ry
+    if targetBtn and targetBtn.AbsoluteSize.X > 0 then
+        local inset = Vector2.new(0, 0)
+        pcall(function() inset = GuiService:GetGuiInset() end)
+        rx = targetBtn.AbsolutePosition.X + (targetBtn.AbsoluteSize.X * 0.5) + inset.X
+        ry = targetBtn.AbsolutePosition.Y + (targetBtn.AbsoluteSize.Y * 0.5) + inset.Y
+    else
+        local vp = (Camera and Camera.ViewportSize) or Vector2.new(1280, 800)
+        rx = vp.X * 0.5
+        ry = vp.Y * 0.65
+    end
+    
+    if VirtualInputManager then
+        pcall(function() VirtualInputManager:SendMouseButtonEvent(rx, ry, 0, true, game, 0) end)
+        pcall(function() VirtualInputManager:SendTouchEvent(0, 0, rx, ry) end)
+    end
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:Button1Down(Vector2.new(rx, ry))
+    end)
+    
+    if delayTime and delayTime > 0 then task.wait(delayTime) end
+    
+    if FireSignal and #buttons > 0 then
+        for _, b in ipairs(buttons) do
+            pcall(function() FireSignal(b.MouseButton1Up) end)
+            pcall(function() FireSignal(b.MouseButton1Click) end)
+            pcall(function() FireSignal(b.Activated) end)
+        end
+    end
+    if VirtualInputManager then
+        pcall(function() VirtualInputManager:SendMouseButtonEvent(rx, ry, 0, false, game, 0) end)
+        pcall(function() VirtualInputManager:SendTouchEvent(1, 0, rx, ry) end)
+    end
+    pcall(function() VirtualUser:Button1Up(Vector2.new(rx, ry)) end)
+end
+
+local function SimulateKey(key)
+    if VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(true, key, false, game)
+            task.wait(0.015)
+            VirtualInputManager:SendKeyEvent(false, key, false, game)
+        end)
+    end
+end
+
+local FishData = {
+    phase = "idle", tension = 0, fishStamina = 1, playerStamina = 1,
+    isBurst = false, isSurge = false, isSnagged = false, gaveUp = false,
+    lateralDir = 0, snagDir = 0, lastTick = 0
+}
+
+if RemoteTick then
+    AddConnection(RemoteTick.OnClientEvent:Connect(function(data)
+        if typeof(data) == "table" then
+            if data.ph then FishData.phase = data.ph end
+            if typeof(data.te) == "number" then FishData.tension = data.te end
+            if typeof(data.fs) == "number" then FishData.fishStamina = data.fs end
+            if typeof(data.ps) == "number" then FishData.playerStamina = data.ps end
+            if data.bu ~= nil then FishData.isBurst = data.bu == true end
+            if data.sw ~= nil then FishData.isSurge = data.sw == true end
+            if data.sn ~= nil then FishData.isSnagged = data.sn == true end
+            if data.gu ~= nil then FishData.gaveUp = data.gu == true end
+            if typeof(data.ld) == "number" then FishData.lateralDir = data.ld end
+            if typeof(data.sd) == "number" then FishData.snagDir = data.sd end
+            FishData.lastTick = os.clock()
+        end
+    end))
+end
+
+local lastHooksetTick = 0
+local isHooksetting = false
+function TriggerHookset()
+    local now = os.clock()
+    if isHooksetting or (now - lastHooksetTick < 0.18) then return end
+    isHooksetting = true
+    lastHooksetTick = now
+    
+    task.spawn(function()
+        local delay = Config.HooksetDelay or 0.03
+        if delay > 0 then task.wait(delay) end
+        if RemoteInput then
+            pcall(function() RemoteInput:FireServer("hookset") end)
+            pcall(function() RemoteInput:FireServer("strike") end)
+        end
+        if Config.AutoHookTap then
+            SimulateClick(0.02)
+            SimulateKey(Enum.KeyCode.E)
+        end
+        task.wait(0.08)
+        isHooksetting = false
+    end)
+end
+
+if RemoteState then
+    AddConnection(RemoteState.OnClientEvent:Connect(function(action, tbl)
+        if (action == "strike" or action == "bite") and Config.AutoFish then
+            TriggerHookset()
+        end
+        if Config.BossAlert and action == "announce" and typeof(tbl) == "table" and tbl.k == "announce.outBoss" then
+            local p = tbl.p
+            local bossName = (p and tostring(p.boss)) or "บอส"
+            local zoneName = (p and tostring(p.zone)) or "แม่น้ำ"
+            ProfileStatus.Text = "พบ " .. bossName .. " @ " .. zoneName
+        end
+    end))
+end
+
+AddConnection(LocalPlayer:GetAttributeChangedSignal("FishPhase"):Connect(function()
+    local phase = LocalPlayer:GetAttribute("FishPhase")
+    if (phase == "strike" or phase == "bite") and Config.AutoFish then
+        TriggerHookset()
+    end
+end))
+
+local function CastRod()
+    local holdTime = math.clamp(tonumber(Config.CastHold) or 0.55, 0.08, 1.5)
+    SimulateClick(holdTime)
+end
+
+local currentSteer = 0
+local function SteerRod(dir)
+    if currentSteer == dir then return end
+    currentSteer = dir
+    if RemoteInput then pcall(function() RemoteInput:FireServer("steer", dir) end) end
+    if VirtualInputManager then
+        pcall(function()
+            if dir > 0 then
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.A, false, game)
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.D, false, game)
+            elseif dir < 0 then
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.D, false, game)
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.A, false, game)
+            else
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.A, false, game)
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.D, false, game)
+            end
+        end)
+    end
+end
+
+local lastCombatAction = 0
+local lastCastTick = 0
+
+-- Main High-Speed Fight & Auto Fish Loop (รองรับปลาบึกและสลับโหมดไว 100%)
+task.spawn(function()
+    while ScreenGui.Parent do
+        task.wait(0.02) -- อัปเดตรวดเร็วระดับ 50 FPS เพื่อตอบสนองปลาบึกทันที
+        if not Config.AutoFish then
+            if currentSteer ~= 0 then SteerRod(0) end
+        else
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                local tool = char:FindFirstChild("คันเบ็ด") or char:FindFirstChildOfClass("Tool")
+                if not tool then
+                    local bpTool = LocalPlayer.Backpack:FindFirstChild("คันเบ็ด")
+                    if not bpTool then
+                        for _, item in ipairs(LocalPlayer.Backpack:GetChildren()) do
+                            if item:IsA("Tool") and (string.find(item.Name, "เบ็ด") or string.find(string.lower(item.Name), "rod")) then
+                                bpTool = item
+                                break
+                            end
+                        end
+                    end
+                    if bpTool then
+                        pcall(function() hum:EquipTool(bpTool) end)
+                        task.wait(0.2)
+                    end
+                end
+                
+                local phase = LocalPlayer:GetAttribute("FishPhase") or FishData.phase or "idle"
+                local now = os.clock()
+                
+                if Config.AutoSell and phase == "idle" then
+                    local count = tonumber(LocalPlayer:GetAttribute("BucketN")) or 0
+                    if count >= Config.SellThreshold and RemoteInput then
+                        pcall(function() RemoteInput:FireServer("sell", {all = true}) end)
+                        task.wait(0.6)
+                    end
+                end
+                
+                if phase == "idle" then
+                    if currentSteer ~= 0 then SteerRod(0) end
+                    if (now - lastCastTick) > 1.8 then
+                        lastCastTick = now
+                        CastRod()
+                    end
+                elseif phase == "flight" or phase == "pending" then
+                    if currentSteer ~= 0 then SteerRod(0) end
+                elseif phase == "lure" then
+                    if currentSteer ~= 0 then SteerRod(0) end
+                    if Config.AutoJerk and (now - lastCombatAction >= Config.JerkDelay) then
+                        lastCombatAction = now
+                        if RemoteInput then pcall(function() RemoteInput:FireServer("jerk") end) end
+                        SimulateKey(Enum.KeyCode.E)
+                    end
+                    if RemoteInput then
+                        local speed = (Config.AutoReelLure and Config.ReelSpeed) or 0
+                        pcall(function() RemoteInput:FireServer("reel", speed) end)
+                    end
+                elseif phase == "strike" or phase == "bite" then
+                    TriggerHookset()
+                elseif phase == "fight" then
+                    -- ระบบคุมทิศทาง (Steering)
+                    if Config.AutoSteer then
+                        if FishData.isSnagged then
+                            if FishData.snagDir < 0 then SteerRod(-1) elseif FishData.snagDir > 0 then SteerRod(1) end
+                        elseif FishData.gaveUp then
+                            SteerRod(0)
+                        else
+                            local dir = FishData.lateralDir
+                            if dir < -0.05 then SteerRod(1) elseif dir > 0.05 then SteerRod(-1) else SteerRod(0) end
+                        end
+                    end
+                    
+                    -- ระบบสลับโหมดสู้ปลาบึก (Rapid Tapping & Reeling Switcher)
+                    local tooHigh = (FishData.tension >= Config.MaxTension) or FishData.isBurst or FishData.isSurge or FishData.isSnagged
+                    local finished = FishData.gaveUp or ((FishData.fishStamina <= 0.15) and not FishData.isBurst)
+                    
+                    if Config.SmartFight and tooHigh and not finished then
+                        -- กรณีแรงตึงสูง / ปลาพุ่ง: หยุดกรอ ผ่อนสายทันทีเพื่อกันสายขาด
+                        if RemoteInput then pcall(function() RemoteInput:FireServer("reel", 0) end) end
+                    else
+                        -- กรณีสถานะปกติหรือปลาสะบัดรัว: ส่งคำสั่งสลับกรอและกดรัวทันที
+                        if RemoteInput then
+                            local reelSpd = (FishData.tension <= Config.ReelBelowTension) and 1 or 0
+                            pcall(function()
+                                RemoteInput:FireServer("pull", Config.FastTug and 0.05 or 0.1)
+                                RemoteInput:FireServer("reel", reelSpd)
+                            end)
+                        end
+                        if Config.AutoHookTap and (now - lastCombatAction >= (Config.FastTug and 0.04 or 0.08)) then
+                            lastCombatAction = now
+                            task.spawn(function() SimulateClick(0.01) end)
+                        end
+                    end
+                elseif phase == "landing" then
+                    if currentSteer ~= 0 then SteerRod(0) end
+                    if RemoteInput then
+                        pcall(function()
+                            RemoteInput:FireServer("land")
+                            RemoteInput:FireServer("reel", 0)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+AddConnection(UserInputService.JumpRequest:Connect(function()
+    if Config.InfiniteJump then
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end))
+
+local ESPContainer = Instance.new("Frame")
+ESPContainer.Name = "ProScriptESPContainer"
+ESPContainer.Parent = ScreenGui
+ESPContainer.BackgroundTransparency = 1
+ESPContainer.Size = UDim2.new(1, 0, 1, 0)
+ESPContainer.ZIndex = 1
+
+local ESPCache = {}
+local function CreatePlayerESP(player)
+    local holder = Instance.new("Frame")
+    holder.Name = player.Name .. "_ESP"
+    holder.Parent = ESPContainer
+    holder.BackgroundTransparency = 1
+    holder.Size = UDim2.new(1, 0, 1, 0)
+    holder.Visible = false
+
+    local box = Instance.new("Frame")
+    box.Name = "Box"
+    box.Parent = holder
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel = 0
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Config.ESPColor
+    stroke.Thickness = 1.6
+    stroke.Parent = box
+
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.Name = "NameDist"
+    nameLbl.Parent = box
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Position = UDim2.new(0.5, -110, 0, -19)
+    nameLbl.Size = UDim2.new(0, 220, 0, 16)
+    nameLbl.Font = Fonts.FontBold
+    nameLbl.TextColor3 = Colors.TextPrimary
+    nameLbl.TextStrokeTransparency = 0.15
+    nameLbl.TextSize = 12
+
+    ESPCache[player] = {Holder = holder, Box = box, BoxStroke = stroke, NameLbl = nameLbl}
+end
+
+AddConnection(Players.PlayerRemoving:Connect(function(player)
+    if ESPCache[player] then
+        if ESPCache[player].Holder then ESPCache[player].Holder:Destroy() end
+        ESPCache[player] = nil
+    end
+end))
+
+local function GetCurrentESPColor()
+    if Config.ESPRainbow then return Color3.fromHSV((tick() * 0.28) % 1, 0.85, 1) end
+    return Config.ESPColor
+end
+
+local flyVelocity, flyGyro
+AddConnection(RunService.RenderStepped:Connect(function()
+    if not ScreenGui.Parent then return end
+    Camera = Workspace.CurrentCamera
+    if not Camera then return end
+    
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    
+    if char and hum and hrp then
+        if Config.Noclip then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
+            end
+        end
+        if Config.SpeedBoost and not hum.SeatPart then hum.WalkSpeed = Config.WalkSpeed end
+        if Config.HighJump then hum.UseJumpPower = true; hum.JumpPower = Config.JumpPower end
+        
+        if Config.FlyMode then
+            hum.PlatformStand = true
+            if not flyVelocity or flyVelocity.Parent ~= hrp then
+                flyVelocity = Instance.new("BodyVelocity")
+                flyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+                flyVelocity.Velocity = Vector3.new(0, 0, 0)
+                flyVelocity.Parent = hrp
+            end
+            if not flyGyro or flyGyro.Parent ~= hrp then
+                flyGyro = Instance.new("BodyGyro")
+                flyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+                flyGyro.P = 90000
+                flyGyro.Parent = hrp
+            end
+            flyGyro.CFrame = Camera.CFrame
+            local moveDir = hum.MoveDirection
+            if moveDir.Magnitude > 0 then
+                flyVelocity.Velocity = ((Camera.CFrame.LookVector * ((moveDir:Dot(Camera.CFrame.LookVector) >= 0) and 1 or -1)) + moveDir).Unit * Config.FlySpeed
+            else
+                flyVelocity.Velocity = Vector3.new(0, 0, 0)
+            end
+        else
+            if flyVelocity then flyVelocity:Destroy(); flyVelocity = nil end
+            if flyGyro then flyGyro:Destroy(); flyGyro = nil end
+            if hum.PlatformStand then hum.PlatformStand = false end
+        end
+    end
+    
+    local activeColor = GetCurrentESPColor()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            if not ESPCache[player] then CreatePlayerESP(player) end
+            local data = ESPCache[player]
+            local pChar = player.Character
+            local pHrp = pChar and pChar:FindFirstChild("HumanoidRootPart")
+            local pHum = pChar and pChar:FindFirstChildOfClass("Humanoid")
+            
+            if Config.ESPMaster and pHrp and (not pHum or pHum.Health > 0) then
+                local dist = (hrp and (pHrp.Position - hrp.Position).Magnitude) or (pHrp.Position - Camera.CFrame.Position).Magnitude
+                local distMeter = math.floor(dist * 0.28)
+                local screenPos, onScreen = Camera:WorldToViewportPoint(pHrp.Position)
+                
+                if onScreen and screenPos.Z > 0.5 and distMeter <= Config.ESPMaxDist then
+                    local scaleFactor = (1 / (screenPos.Z * math.tan(math.rad(Camera.FieldOfView * 0.5)) * 2)) * 1000
+                    local boxH = math.clamp(scaleFactor * 4.8, 18, 500)
+                    local boxW = math.clamp(boxH * 0.62, 12, 250)
+                    
+                    data.Holder.Visible = true
+                    data.Box.Position = UDim2.new(0, screenPos.X - (boxW / 2), 0, screenPos.Y - (boxH / 2))
+                    data.Box.Size = UDim2.new(0, boxW, 0, boxH)
+                    data.BoxStroke.Color = activeColor
+                    data.NameLbl.Visible = Config.ESPNameDist
+                    data.NameLbl.TextColor3 = activeColor
+                    data.NameLbl.Text = string.format("%s (%d ม.)", player.DisplayName or player.Name, distMeter)
+                else
+                    data.Holder.Visible = false
+                end
+            else
+                data.Holder.Visible = false
+            end
+        end
+    end
+end))
+
+local function ApplyHighlight(model, color, enabled)
+    if not model or not model.Parent then return end
+    local hl = model:FindFirstChild("ProScriptHL")
+    if enabled then
+        if not hl then
+            hl = Instance.new("Highlight")
+            hl.Name = "ProScriptHL"
+            hl.FillTransparency = 0.6
+            hl.OutlineTransparency = 0.1
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = model
+        end
+        hl.FillColor = color
+        hl.OutlineColor = color
+        hl.Enabled = true
+    elseif hl then
+        hl:Destroy()
+    end
+end
+
+task.spawn(function()
+    while ScreenGui.Parent do
+        local color = GetCurrentESPColor()
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Character then
+                ApplyHighlight(player.Character, color, Config.ESPMaster)
+            end
+        end
+        local fxFolder = Workspace:FindFirstChild("WaterStyleFX") or Workspace:FindFirstChild("FishingFX")
+        if fxFolder then
+            for _, obj in ipairs(fxFolder:GetChildren()) do
+                if obj:IsA("Model") or obj:IsA("BasePart") then
+                    ApplyHighlight(obj, Color3.fromRGB(55, 215, 255), Config.FishSchoolESP)
+                end
+            end
+        end
+        task.wait(0.45)
+    end
+end)
+
+print("TZX HUB | river hunter (Fixed Combat Version) successfully loaded by TANG ZX!")
